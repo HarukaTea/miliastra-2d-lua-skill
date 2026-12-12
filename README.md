@@ -58,7 +58,7 @@ Codex 和 Antigravity 可以共用同一个技能目录。
 ### 工具与经验沉淀
 
 - 搭建、排错和上架清单整理自实战项目记录。
-- 柔边插画拟合器 `mw_splat`：源自 `BillGoldenWater/mw_splat`，遵循 [`MPL-2.0`](assets/mw-splat/MPL-2.0.txt) 许可。
+- 柔边插画拟合器 `mw_splat` 源自 [BillGoldenWater/mw_splat](https://github.com/BillGoldenWater/mw_splat)，遵循 [`MPL-2.0`](assets/mw-splat/MPL-2.0.txt) 许可。
 - [云端素材搜索与预览](references/ugc-asset-search.md)（`ugc-asset-search`）源自 [ugc-asset-search-dsh-plugin](https://github.com/xiaomoL444/ugc-asset-search-dsh-plugin)。感谢沫沫！
 
 ### 开源许可
