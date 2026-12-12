@@ -1,0 +1,4 @@
+interface:
+  display_name: "千星奇域 2D Lua"
+  short_description: "开发并验证千星奇域 2D Lua 小游戏，把原图拟合成控件，检索并预览音效、特效与 BGM"
+  default_prompt: "用 $miliastra-2d-lua 设计并实现一个用方向键接星星的千星奇域 2D Lua 小游戏，包含计分、倒计时和重新开始，并用 verify 做本地预览。"

@@ -1,0 +1,4 @@
+# Python >= 3.10. Install into the interpreter used by run.cmd.
+# Tested Pillow version for image tools; Python and Pillow are not bundled.
+# run.cmd does not install dependencies automatically.
+Pillow==12.3.0
