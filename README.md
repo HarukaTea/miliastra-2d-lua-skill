@@ -1,6 +1,6 @@
 # 千星奇域 2D Lua 开发工具包
 
-这套 Skill 用于在《原神》千星奇域（Miliastra）的客户端 UI 上开发、预览和调试 2D 单人小游戏。
+这套 Skill 用于在原神千星奇域的客户端 UI 上开发、预览和调试 2D 单人小游戏。
 
 它也能单独用：检索、预览千星的 UI 图片、图标、音效、特效和 BGM。
 
@@ -59,10 +59,10 @@ Codex 和 Antigravity 可以共用同一个技能目录。
 
 - 搭建、排错和上架清单整理自实战项目记录。
 - 柔边插画拟合器 `mw_splat`：源自 `BillGoldenWater/mw_splat`，遵循 [`MPL-2.0`](assets/mw-splat/MPL-2.0.txt) 许可。
-- 云端素材搜索：源自 `ugc-asset-search`。
+- [云端素材搜索与预览](references/ugc-asset-search.md)（`ugc-asset-search`）源自 [ugc-asset-search-dsh-plugin](https://github.com/xiaomoL444/ugc-asset-search-dsh-plugin)。感谢沫沫！
 
 ### 开源许可
 
-- 本社区项目主体采用 MIT 许可分发。
+- 本社区项目主体采用 [MIT License](LICENSE) 分发。第三方组件的许可见各自的原项目或随附说明。
 - 随包附带的 Lua 二进制，版权与许可说明见[运行环境 · 许可](assets/bin/README.md#许可)。
 - `assets/mw-splat/` 保留 MPL-2.0 许可。

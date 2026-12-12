@@ -1,5 +1,7 @@
 # 千星奇域素材搜索与在线预览
 
+感谢沫沫提供原项目 [ugc-asset-search-dsh-plugin](https://github.com/xiaomoL444/ugc-asset-search-dsh-plugin)！
+
 用途：按听感、画面特征或玩法场景，搜索千星奇域的**音效、视觉特效、BGM**，并在线试听/预览。
 
 ### 怎么运行
