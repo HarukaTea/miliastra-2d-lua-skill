@@ -4,7 +4,7 @@
 [![Platform: Windows x64](https://img.shields.io/badge/Platform-Windows%20x64-0078D6.svg)](assets/bin/README.md)
 [![Agent Skill](https://img.shields.io/badge/Agent%20Skill-Codex%20%7C%20Antigravity%20%7C%20Claude%20Code-7C3AED.svg)](SKILL.md)
 
-面向《原神》千星奇域（Miliastra）客户端 UI 的 **2D 单人 Lua 小游戏 AI Agent Skill 与本地工具链**。
+面向原神千星奇域客户端 UI 的 **2D 单人 Lua 小游戏 AI Agent Skill 与本地工具链**。
 
 写完 Lua 不用反复上传编辑器看效果——在本地就能直接完成**静态检查、离线模拟运行、UI 渲染预览、素材/音效/特效检索试听、像素画与插画转控件、日志与导出包解析**，也可以单独当作千星素材检索工具使用。
 
