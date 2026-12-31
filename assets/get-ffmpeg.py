@@ -6,8 +6,7 @@
 Skill 本体不带这 200 MB，所以按需下载。
 
 用法：
-    python assets/get-ffmpeg.py                    # 默认用户自建镜像（7z，约 53 MB，含 ffmpeg + ffprobe）
-    python assets/get-ffmpeg.py --source gyan      # 备选：gyan.dev 官方 zip
+    python assets/get-ffmpeg.py                    # 默认 gyan.dev 官方 essentials zip（含 ffmpeg + ffprobe）
     python assets/get-ffmpeg.py --source btbn      # 备选：BtbN GitHub 版
     python assets/get-ffmpeg.py --check            # 只看现在能不能用
     python assets/get-ffmpeg.py --target D:/tools/ffmpeg   # 装到别处
@@ -31,8 +30,6 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TARGET = os.path.join(HERE, "bin", "ffmpeg")
 
 SOURCES = {
-    "haruka": ("https://haruka.cn-nb1.rains3.com/Tools/ffmpeg%2Bffprobe.7z",
-               "用户自建镜像，7z，含 ffmpeg + ffprobe"),
     "gyan": ("https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip",
              "gyan.dev 官方 essentials zip"),
     "btbn": ("https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/"
@@ -236,7 +233,7 @@ def install(source, target, timeout=120):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="下载便携版 ffmpeg 到 assets/bin/ffmpeg/")
-    ap.add_argument("--source", default="haruka", choices=sorted(SOURCES), help="下载源（默认 haruka）")
+    ap.add_argument("--source", default="gyan", choices=sorted(SOURCES), help="下载源（默认 gyan）")
     ap.add_argument("--target", default=TARGET, help="安装目录（默认 assets/bin/ffmpeg/）")
     ap.add_argument("--force", action="store_true", help="已装也重装")
     ap.add_argument("--check", action="store_true", help="只检查，不下载")

@@ -1,5 +1,5 @@
 import { BoundedJsonParser } from './asset-json-stream.mjs';
-import { clearAssetSearchCache } from './asset-search.mjs';
+import { clearAssetSearchCache, compileLexicalIndex } from './asset-search.mjs';
 import { createAssetCatalogSnapshotStore } from './asset-catalog-snapshot.mjs';
 import { loadDefaultIdentities } from './default-identities.mjs';
 import { verifyAssetFeatureSidecar, normalizeAssetFeatureResources, extractAssetFeatureDictionary, computeAssetCatalogVersion, computeAssetFeatureSourceHash, FEATURE_LOCALES } from './asset-features.mjs';
@@ -118,7 +118,7 @@ async function readJsonFile(url, previous, fetcher, timeoutMs, maxBytes, previou
   finally { clearTimeout(timer); }
 }
 const fileState = file => ({ hash: file.hash, etag: file.etag });
-async function readSource(url, previous, source, identities, fetcher, timeoutMs, maxBytes, onPhase) {
+async function readSource(url, previous, source, identities, fetcher, timeoutMs, maxBytes, onPhase, allowBaseIndexDrift = false) {
   let feature = await readJsonFile(url, previous?.files?.feature || (previous && { hash: previous.hash, etag: previous.etag }), fetcher, timeoutMs, maxBytes, previous?.lexical?.postings);
   const external = feature.value === undefined ? previous?.external === true : feature.value?.i18nSource === 'project-i18n-v1';
   const dictionaryFiles = {}, dictionaries = {};
@@ -161,18 +161,33 @@ async function readSource(url, previous, source, identities, fetcher, timeoutMs,
   if (onPhase) { await onPhase(source.kind + ':read'); await onPhase(source.kind + ':parsed'); }
   let sidecar;
   try {
+    const matching = raw?.baseIndexVersion === identities.indexVersion;
+    const precompiled = raw?.lexical != null;
+    if (!matching && !allowBaseIndexDrift) throw new AssetCatalogError('ASSET_FEATURES_INVALID');
     sidecar = await verifyAssetFeatureSidecar(raw, { project: source.project, kind: source.kind,
-      baseIndexVersion: identities.indexVersion, identities, requireCompiled: true });
+      ...(matching ? { baseIndexVersion: identities.indexVersion, identities } : { identities: identities.assets }),
+      requireCompiled: matching ? true : precompiled });
     if (onPhase) await onPhase(source.kind + ':verified');
     const identityById = new Map(), previousById = new Map();
     for (const asset of identities.assets) identityById.set(asset.resourceId, asset);
     for (const asset of previous?.assets || []) previousById.set(asset.resourceId, asset);
-    const assets = normalizeAssetFeatureResources(sidecar, identities, { includeFacetTexts: false, reuseAsset(asset) {
-      asset.featureFacetsLazy = true; asset.identityFeatureText = identityById.get(asset.resourceId)?.facetTexts?.feature;
+    const usePrecompiled = matching && precompiled;
+    const assets = normalizeAssetFeatureResources(sidecar, identities, { includeFacetTexts: !usePrecompiled, reuseAsset(asset) {
+      if (usePrecompiled) {
+        asset.featureFacetsLazy = true; asset.identityFeatureText = identityById.get(asset.resourceId)?.facetTexts?.feature;
+      }
       return shareAsset(asset, previousById.get(asset.resourceId));
     } });
+    const lexical = usePrecompiled ? sidecar.lexical : compileLexicalIndex({ assets });
+    if (!usePrecompiled) {
+      for (const asset of assets) {
+        delete asset.facetTexts;
+        asset.featureFacetsLazy = true;
+        asset.identityFeatureText = identityById.get(asset.resourceId)?.facetTexts?.feature;
+      }
+    }
     if (onPhase) await onPhase(source.kind + ':normalized');
-    return { hash: contentHash, etag: feature.etag, external, files: states(), assets, lexical: sidecar.lexical };
+    return { hash: contentHash, etag: feature.etag, external, files: states(), assets, lexical };
   } catch (error) { throw new AssetCatalogError(error?.code === 'ASSET_FEATURES_INVALID' ? error.code : 'ASSET_FEATURES_INVALID'); }
   finally { raw = null; sidecar = null; feature.value = undefined; for (const locale of FEATURE_LOCALES) { dictionaries[locale] = undefined; if (dictionaryFiles[locale]) dictionaryFiles[locale].value = undefined; } }
 }
@@ -203,14 +218,15 @@ async function assemble(identities, sources) {
   const indexVersion = await computeAssetCatalogVersion(identities.indexVersion, hashes);
   return { ...identities, assets, indexVersion, coverage: coverageFor(assets, identities.coverage),
     lexical: { format: 'sharded-uint32-base64-v1', shards: [
-      { lexical: identities.lexical, excludeKinds: [...byKind.keys()] }, ...sources.map(source => ({ lexical: source.lexical })),
+      ...(identities.lexical ? [{ lexical: identities.lexical, excludeKinds: [...byKind.keys()] }] : []),
+      ...sources.map(source => ({ lexical: source.lexical })),
     ] } };
 }
 /** Legacy request-driven or scheduled index-driven refresh. Visitor cancellation never cancels shared work. */
 export function createAssetCatalogLoader({ fetcher, now = () => Date.now(), timeoutMs = 5000, maxBytes = 48_000_000,
-  identities, cacheMs = FEATURE_CACHE_MS, onPhase, indexDriven = false, storage } = {}) {
+  identities, cacheMs = FEATURE_CACHE_MS, onPhase, indexDriven = false, storage, allowBaseIndexDrift = false } = {}) {
   identities ??= loadDefaultIdentities();
-  if (indexDriven) return createIndexDrivenLoader({ fetcher: fetcher ?? fetch, now, timeoutMs, maxBytes, identities, onPhase, storage });
+  if (indexDriven) return createIndexDrivenLoader({ fetcher: fetcher ?? fetch, now, timeoutMs, maxBytes, identities, onPhase, storage, allowBaseIndexDrift });
   let current, sources, sync, nextCheckAt = 0, inFlight, configuredBase, activePins = 0;
   const pinWaiters = new Set();
   const snapshot = () => ({ catalog: current, featureSync: { ...sync, hashes: { ...sync.hashes } } });
@@ -255,7 +271,7 @@ export function createAssetCatalogLoader({ fetcher, now = () => Date.now(), time
           // Read sequentially: never retain two source response byte buffers or parsed dictionaries.
           for (const [index, source] of FEATURE_SOURCE_PATHS.entries()) {
             const url = new URL(`${base}/${source.path}`); url.searchParams.set('_t', String(checkedAt));
-            candidate.push(await readSource(url.href, sources?.[index], source, identities, fetcher ?? fetch, timeoutMs, maxBytes, onPhase));
+            candidate.push(await readSource(url.href, sources?.[index], source, identities, fetcher ?? fetch, timeoutMs, maxBytes, onPhase, allowBaseIndexDrift));
           }
           const changed = !sources || candidate.some((source, index) => source.hash !== sources[index].hash);
           if (changed) {
@@ -284,7 +300,7 @@ export function createAssetCatalogLoader({ fetcher, now = () => Date.now(), time
 }
 
 /** Serve the last committed generation while a scheduled check prepares its replacement. */
-function createIndexDrivenLoader({ fetcher, now, timeoutMs, maxBytes, identities, onPhase, storage }) {
+function createIndexDrivenLoader({ fetcher, now, timeoutMs, maxBytes, identities, onPhase, storage, allowBaseIndexDrift = false }) {
   const persisted = storage ? createAssetCatalogSnapshotStore(storage, { baseIndexVersion: identities.indexVersion }) : null;
   let current, sources, sync, markerVersion, configuredBase, inFlight, initialization, nextMarkerCheckAt = 0, restored = false;
   const pins = new Map();
@@ -326,7 +342,7 @@ function createIndexDrivenLoader({ fetcher, now, timeoutMs, maxBytes, identities
     const candidate = [];
     for (const [index, source] of FEATURE_SOURCE_PATHS.entries()) {
       const url = new URL(`${base}/${source.path}`); url.searchParams.set('_t', String(checkedAt));
-      candidate.push(await readSource(url.href, sources?.[index], source, identities, fetcher, timeoutMs, maxBytes, onPhase));
+      candidate.push(await readSource(url.href, sources?.[index], source, identities, fetcher, timeoutMs, maxBytes, onPhase, allowBaseIndexDrift));
     }
     // The publisher updates the marker last. Never commit a release that changed during the read.
     if (await readMarker(base) !== version) throw new AssetCatalogError('ASSET_FEATURES_VERSION_CHANGED');

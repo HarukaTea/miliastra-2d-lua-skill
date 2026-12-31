@@ -59,8 +59,6 @@ def find_lua():
                 ([sys.executable, "-E", "-B", "-X", "utf8", str(here / "lua_runner.py")], "lua53.dll (ctypes)"),
             ])
         names = ["lua", "lua5.3", "lua53", "lua5.4"]
-        if os.name == "nt":
-            names.append(r"C:\HarukaEXE\lua\lua")
         for name in names:
             path = shutil.which(name)
             if path:

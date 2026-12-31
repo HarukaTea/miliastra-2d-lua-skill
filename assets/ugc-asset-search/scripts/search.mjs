@@ -97,7 +97,7 @@ async function loadCloudCatalog() {
     const builder = existsSync(packaged) ? packaged : new URL('../../../scripts/build-ai-asset-catalog.cjs', import.meta.url);
     const { buildIdentityCatalog, readSnapshots } = (await import(builder)).default;
     const identities = buildIdentityCatalog(await readSnapshots(oss));
-    return createAssetCatalogLoader({ ...options, identities }).read(env);
+    return createAssetCatalogLoader({ ...options, identities, allowBaseIndexDrift: true }).read(env);
   }
 }
 
