@@ -25,7 +25,7 @@
 | **找图片、图标、音效、特效与 BGM** | 本地秒查已复核的 UI 图片索引（含染色/拉伸属性与图标合集页）和音效表；通过 `ugc-search` 接入[沫沫素材站](https://tool.xiaomol444.xyz/SoundEffectPlayer)，按听感/画面/玩法场景搜索并生成在线试听预览页。 |
 | **图片转千星 UI 控件** | 规整网格像素画用 [`pixel2lua`](references/pixel-reconstruction.md) 一键还原；带柔和明暗过渡的立绘与小物件用 [`mw-splat`](references/mw-splat.md) 拟合为控件拼图。 |
 | **拆包与日志排错** | 解析编辑器导出的 `.gia` / `.gil` 素材包与场景（`dump-gia`），以及 `Beyond_Debug_Log` 试玩日志（`dump-log`），配套踩坑案例库与错题集。 |
-| **风格提炼与上架准备** | 从参考视频或截图中提取色板与风格卡并导出 Lua 主题表（`style-ingest` / `style-export`）；附手柄导航适配指南与完整上架物料/成就清单。 |
+| **风格提炼与上架准备** | 从参考截图中提取色板与风格卡并导出 Lua 主题表（`style-ingest` / `style-export`）；附手柄导航适配指南与完整上架物料/成就清单。 |
 
 ---
 

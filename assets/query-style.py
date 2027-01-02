@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""按风格检索参考视频卡片（读 style-ingest.py 写出的 style-digest.tsv）。
+"""按风格检索参考风格卡片（读 style-ingest.py 写出的 style-digest.tsv）。
 
 用法：
     python assets/query-style.py --db 风格库/style-digest.tsv --tag 霓虹

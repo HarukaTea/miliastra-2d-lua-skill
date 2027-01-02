@@ -25,7 +25,6 @@ TOOLS = {
     "pixel2lua": "pixel2lua.py",
     "render-preview": "lua-mock/render_preview.py",
     "style-ingest": "style-ingest.py",
-    "get-ffmpeg": "get-ffmpeg.py",
     "inventory-sb3": "inventory-sb3.py",
     "audit-residue": "audit-residue.py",
     "perf-report": "perf-report.py",
@@ -122,7 +121,6 @@ def check_environment():
         print(f'[可选 · 可用] ugc-search (Node.js {version})')
     except (RuntimeError, OSError) as exc:
         print(f'[可选 · 不可用] {exc}')
-    print('[按需检查] 视频抽帧另需 FFmpeg：run.cmd get-ffmpeg --check（不下载）')
     return 0 if image_ok and font_ok and lua_ok else 2
 
 

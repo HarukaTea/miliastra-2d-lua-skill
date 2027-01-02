@@ -86,7 +86,7 @@ license: MIT
 | 复古像素 | [复古像素风格](references/style-pixel.md) |
 | 卡通奶油洛克王国风 | [配色方案](references/color-palette.md) |
 | 星布谷地温馨生活卡通风 | [星布谷地卡通风格](references/星布谷地卡通风格.md) |
-| 从参考视频或截图里提取配色卡 | [风格库](references/style-library.md) |
+| 从参考截图里提取配色卡 | [风格库](references/style-library.md) |
 
 ### 把一张图变成控件拼图（按画风选一个）
 

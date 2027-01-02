@@ -76,13 +76,6 @@ $env:MILIASTRA_PYTHON = 'C:\你的Python目录\python.exe'
 .\run.cmd env
 ```
 
-> **关于 FFmpeg**：
->
-> - 只有从视频抽帧建风格卡时才用得上，平时不需要装。
-> - 要用时跑 `.\run.cmd get-ffmpeg`，会按需下载便携版到 `assets/bin/ffmpeg/`。
-> - 视频抽帧单次默认超时 60 秒，可用 `style-ingest --timeout 秒数` 调整。
-> - 下载后的外部解压默认超时 120 秒，可用 `get-ffmpeg --timeout 秒数` 调整。
-
 ## 打包自检
 
 修改工具链或发版前，可以运行 `.\run.cmd release-check`。它会在临时目录里把下面这些全部跑一遍：

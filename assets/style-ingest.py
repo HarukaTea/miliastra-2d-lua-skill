@@ -1,27 +1,23 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""把参考视频（别人的千星奇域作品录像）变成可检索的风格卡片。
+"""把参考截图变成可检索的项目风格卡片。
 
-视频本身不进 Skill：体积大、版权不清、AI 也读不了。留下的是三样小东西——
-一张关键帧拼图、一份数字化描述（色板 / 明暗 / 饱和 / 对比 / 画面密度）、一张人写的卡片。
+留下的是三样小东西——一张采样拼图、一份数字化描述（色板 / 明暗 / 饱和 / 对比 / 画面密度）、一张人写的卡片。
 
 用法：
-    # 从视频抽 5 帧
-    python assets/style-ingest.py 录像.mp4 --slug neon-sweeper --title "霓虹扫雷" --tags 暗色,霓虹,网格 --out 风格库
-
-    # 已经有截图时（不装 ffmpeg 也能用）
+    # 从截图目录或单张截图建卡（仅需 Pillow）
     python assets/style-ingest.py --frames 截图目录 --slug paper-cut --title "剪纸风" --out 风格库
 
-    # 只抽帧不写卡片（先看看取哪几帧合适）
-    python assets/style-ingest.py 录像.mp4 --slug test --dry-run --out 风格库
+    # 只看采样拼图，不写卡片与索引
+    python assets/style-ingest.py --frames 截图目录 --slug test --dry-run --out 风格库
 
 --out 指定的目录中生成：
     style-cards/<slug>.md              人读的卡片（自动采集区以外保留维护者的分析）
     style-cards/<slug>.json            机器读的字段
-    style-cards/<slug>-frames.png      关键帧拼图（每帧 480 宽，不覆盖 Lua 预览）
+    style-cards/<slug>-frames.png      采样拼图（每帧 480 宽，不覆盖 Lua 预览）
     style-digest.tsv                   一行一条，供 query-style.py 过滤
 
-依赖：Pillow；从视频抽帧还需要 ffmpeg/ffprobe（PATH 里或设 FFMPEG/FFPROBE）。
+依赖：Pillow。
 """
 
 import argparse
@@ -37,111 +33,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-from process_utils import positive_seconds, run_text
 from style_common import COLS, library_lock, load_card, publish_files, read_index, validate_card
 
 THUMB_W = 480
 SHEET_BG = (18, 18, 18)
 PALETTE_N = 8
 EDGE_THRESHOLD = 12   # 边缘像素判定阈值（亮度梯度），实测能分开"满屏网格"与"大块留白"
-
-
-def ffmpeg_bin(name):
-    """按顺序找：环境变量 → 系统 PATH → Skill 自带的 assets/bin/ffmpeg/。"""
-    env = os.environ.get(name.upper(), "")
-    if env and os.path.isfile(env):
-        return env
-    found = shutil.which(name)
-    if found:
-        return found
-    here = os.path.dirname(os.path.abspath(__file__))
-    local = os.path.join(here, "bin", "ffmpeg", name + ".exe")
-    if os.path.isfile(local):
-        return local
-    raise SystemExit(
-        "找不到 %s。三条路，任选一条：\n"
-        "  1) 一条命令装便携版：python assets/get-ffmpeg.py\n"
-        "  2) 自己装：winget install --id Gyan.FFmpeg（或把 ffmpeg.exe/ffprobe.exe 放进 %s）\n"
-        "  3) 不装：自己从录像里截图，改用 --frames 截图目录"
-        % (name, os.path.join(here, "bin", "ffmpeg")))
-
-
-def probe(video, timeout=60):
-    """返回 (时长秒, 宽, 高, 帧率)。ffprobe 不在就退回 ffmpeg -i 的文本解析。"""
-    try:
-        exe = ffmpeg_bin("ffprobe")
-        rc, out, _ = run_text(
-            [exe, "-v", "error", "-select_streams", "v:0",
-             "-show_entries", "stream=width,height,r_frame_rate:format=duration",
-             "-of", "json", video], timeout=timeout)
-        data = json.loads(out)
-        st = data["streams"][0]
-        dur = float(data.get("format", {}).get("duration") or 0)
-        num, _, den = st.get("r_frame_rate", "30/1").partition("/")
-        fps = float(num) / float(den or 1)
-        return dur, int(st["width"]), int(st["height"]), fps
-    except TimeoutError:
-        raise
-    except (Exception, SystemExit):
-        exe = ffmpeg_bin("ffmpeg")
-        _rc, _out, txt = run_text([exe, "-i", video], timeout=timeout)
-        dur = 0.0
-        for line in txt.splitlines():
-            if "Duration:" in line:
-                hms = line.split("Duration:")[1].split(",")[0].strip()
-                h, m, s = hms.split(":")
-                dur = int(h) * 3600 + int(m) * 60 + float(s)
-        return dur, 0, 0, 0.0
-
-
-def grab(video, times, workdir, timeout=60):
-    """按时间点抽帧，返回 ([(时刻, 路径)], [错误])。用 -ss 前置（快），失败再退到 -ss 后置（准）。"""
-    exe = ffmpeg_bin("ffmpeg")
-    frames, errs = [], []
-    for i, t in enumerate(times):
-        dst = os.path.join(workdir, "f%02d.png" % i)
-        base = [exe, "-v", "error", "-y"]
-        rc, _out, err = run_text(base + ["-ss", "%.3f" % t, "-i", video, "-frames:v", "1", dst], timeout=timeout)
-        if rc != 0 or not os.path.isfile(dst) or os.path.getsize(dst) == 0:
-            rc, _out, err = run_text(base + ["-i", video, "-ss", "%.3f" % t,
-                                             "-frames:v", "1", dst], timeout=timeout)
-            if rc != 0 or not os.path.isfile(dst) or os.path.getsize(dst) == 0:
-                errs.append('%.3fs: %s' % (t, err.strip() or ("ffmpeg 返回 %d" % rc)))
-                continue
-        frames.append((t, dst))
-    return frames, errs
-
-
-def evenly(n, dur, fps):
-    if fps and dur:
-        head, tail = dur * 0.05, dur * 0.95
-    else:
-        head, tail = 0.0, max(dur - 0.1, 0.0)
-    if n <= 1:
-        return [(head + tail) / 2]
-    step = (tail - head) / (n - 1) if tail > head else 0
-    return [head + step * i for i in range(n)]
-
-
-def parse_times(value):
-    """秒数或 MM:SS / HH:MM:SS，精确到毫秒，保留输入顺序。"""
-    result = []
-    try:
-        for item in value.split(','):
-            parts = [float(p) for p in item.strip().split(':')]
-            if not 1 <= len(parts) <= 3 or any(not math.isfinite(p) or p < 0 for p in parts):
-                raise ValueError()
-            if len(parts) > 1 and (any(p >= 60 for p in parts[1:]) or any(p != int(p) for p in parts[:-1])):
-                raise ValueError()
-            seconds = 0
-            for p in parts:
-                seconds = seconds * 60 + p
-            if not math.isfinite(seconds):
-                raise ValueError()
-            result.append(round(seconds, 3))
-    except ValueError:
-        raise argparse.ArgumentTypeError('--times 使用非负秒数或 MM:SS / HH:MM:SS，以英文逗号分隔')
-    return result
 
 
 def parse_crop(value):
@@ -154,14 +51,14 @@ def parse_crop(value):
     return rect
 
 
-def frame_label(time, index):
-    return '%gs' % time if time is not None else 'frame %02d' % (index + 1)
+def frame_label(index):
+    return 'frame %02d' % (index + 1)
 
 
-def prepare_frames(frames, crop, dedupe, work, video):
+def prepare_frames(frames, crop, dedupe, work):
     """先裁剪，再去重；只在临时目录处理，保留选择依据供卡片追溯。"""
     kept, records, duplicates, signatures = [], [], [], []
-    for index, (time, path) in enumerate(frames):
+    for index, path in enumerate(frames):
         with Image.open(path) as opened:
             im = ImageOps.exif_transpose(opened)
             if im.mode != 'RGB' or 'transparency' in im.info:
@@ -178,7 +75,7 @@ def prepare_frames(frames, crop, dedupe, work, video):
                 im = im.convert('RGB')
             else:
                 im.paste((0, 0, 0, 0), mask=alpha.point(lambda a: 255 if a == 0 else 0))
-        record = {'time_seconds': time, 'source': str(Path(video or path).resolve()),
+        record = {'source': str(Path(path).resolve()),
                   'source_size': original_size, 'sample_size': list(im.size)}
         match = None
         if dedupe is not None:
@@ -202,7 +99,7 @@ def prepare_frames(frames, crop, dedupe, work, video):
             continue
         dst = os.path.join(work, 'sample-%04d.png' % index)
         im.save(dst)
-        kept.append((time, dst))
+        kept.append(dst)
         records.append(record)
         if dedupe is not None:
             signatures.append((im.size, signature))
@@ -334,9 +231,9 @@ def metrics_of(img):
 
 
 def thumbs(frames, out_png, cols=3):
-    """把抽到的帧拼成一张图，每帧缩到 THUMB_W 宽，带时刻标签。"""
+    """把采样截图拼成一张图，每帧缩到 THUMB_W 宽，带序号标签。"""
     imgs = []
-    for index, (t, p) in enumerate(frames):
+    for index, p in enumerate(frames):
         try:
             with Image.open(p) as source:
                 im = on_sheet_background(source).resize(
@@ -344,7 +241,7 @@ def thumbs(frames, out_png, cols=3):
         except Exception:
             continue
         d = ImageDraw.Draw(im)
-        label = frame_label(t, index)
+        label = frame_label(index)
         d.rectangle([0, 0, d.textbbox((0, 0), label)[2] + 8, 18], fill=(0, 0, 0))
         d.text((4, 3), label, fill=(255, 255, 255))
         imgs.append(im)
@@ -366,7 +263,7 @@ CARD = """# 风格卡：{title}
 - slug：`{slug}`
 - 标签：{tags}
 - 来源：`{source}`
-- 时长 / 采样分辨率（首帧） / 帧率：{dur}s / {w}×{h} / {fps}
+- 采样分辨率（首帧）：{w}×{h}
 - 采样帧：{times}
 - 采集范围与去重：{selection_note}
 - 拼图：`{sheet}`
@@ -398,7 +295,7 @@ CARD = """# 风格卡：{title}
 
 ## 使用纪律
 
-- 这是**风格参考**，不是素材来源：不要从视频里抠图当资产。
+- 这是**风格参考**，不是素材来源：不要直接从参考图里抠图当资产。
 - 结论可由人工或看过参考图的 AI 整理；标清采样、估算和验证依据，不确定的留空。
 - 同一作者/同一作品建议合并成一张卡，别一帧一卡。
 """
@@ -428,20 +325,17 @@ def read_existing_card(root, json_path, md_path, tsv):
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="参考视频 → 风格卡片（色板 / 明暗 / 密度 + 关键帧拼图）")
-    ap.add_argument("video", nargs="?", help="视频文件")
-    ap.add_argument("--frames", default="", help="已有帧图目录（不装 ffmpeg 时用）")
+    ap = argparse.ArgumentParser(description="参考截图 → 风格卡片（色板 / 明暗 / 密度 + 采样拼图）")
+    ap.add_argument("--frames", required=True, help="参考截图文件或截图目录")
     ap.add_argument("--slug", default="", help="短名，用作文件名；默认取截图目录名或输入文件的主名")
     ap.add_argument("--title", default="", help="作品名")
     ap.add_argument("--tags", default=None, help="逗号分隔的标签；省略时保留旧标签")
-    ap.add_argument("--n", type=int, default=5, help="抽几帧（默认 5）")
-    ap.add_argument('--times', type=parse_times, help='指定视频时刻，如 1,2.5,00:10；优先于 --n')
+    ap.add_argument("--n", type=int, default=5, help="最多采样几张截图（默认 5）")
     ap.add_argument('--crop', type=parse_crop, help='只分析指定区域：X,Y,宽,高（原图显示方向下的像素）')
     ap.add_argument('--dedupe', nargs='?', type=float, const=0.0, default=None,
                     help='去掉裁剪后重复帧；默认比较可见颜色和透明度，可指定 0–255 的近似色差容差')
     ap.add_argument("--out", required=True, help="要写入的项目风格库目录")
-    ap.add_argument("--dry-run", action="store_true", help="只抽帧看拼图，不写卡片与索引")
-    ap.add_argument('--timeout', type=positive_seconds, default=60, help='每次视频探测 / 抽帧的最长秒数（默认 60）；超时停止')
+    ap.add_argument("--dry-run", action="store_true", help="只生成采样拼图，不写卡片与索引")
     args = ap.parse_args(argv)
     global Image, ImageChops, ImageDraw, ImageFilter, ImageOps, ImageStat
     from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps, ImageStat
@@ -450,15 +344,11 @@ def main(argv=None):
     except Exception:
         pass
 
-    if bool(args.video) == bool(args.frames):
-        ap.error("给一个视频文件，或用 --frames 指定截图目录，两者选一")
-    if args.times is not None and not args.video:
-        ap.error('--times 仅用于视频；截图按文件名选择')
     if args.dedupe is not None and (not math.isfinite(args.dedupe) or not 0 <= args.dedupe <= 255):
         ap.error('--dedupe 容差必须在 0–255 之间')
     if args.n < 1:
         ap.error('--n 必须至少为 1')
-    source_path = Path(os.path.abspath(args.video or args.frames))
+    source_path = Path(os.path.abspath(args.frames))
     slug = args.slug or (source_path.name if source_path.is_dir() else source_path.stem)
     slug = "".join(c if (c.isalnum() or c in "-_") else "-" for c in slug).strip("-") or "style"
     cards = os.path.join(args.out, "style-cards")
@@ -472,71 +362,56 @@ def main(argv=None):
         read_existing_card(args.out, json_path, md_path, tsv)
     work = tempfile.mkdtemp(prefix='.ingest-', dir=os.path.abspath(args.out))
     try:
-        errs = []
-        if args.video:
-            dur, w, h, fps = probe(args.video, args.timeout)
-            times = args.times if args.times is not None else evenly(args.n, dur, fps)
-            if args.times is not None and dur > 0 and any(t >= dur for t in times):
-                ap.error('--times 中存在超出视频时长 %.3fs 的时刻' % dur)
-            frames, errs = grab(args.video, times, work, args.timeout)
-            if args.times is not None and errs:
-                ap.error('指定时刻未能全部取帧：' + '; '.join(errs))
-            source = args.video
-        else:
-            if os.path.isfile(args.frames):
-                files = [os.path.basename(args.frames)]
-                args.frames = os.path.dirname(os.path.abspath(args.frames)) or "."
-            else:
-                files = sorted(f for f in os.listdir(args.frames)
-                               if f.lower().endswith((".png", ".jpg", ".jpeg", ".bmp", ".webp")))
-            if not files:
-                raise SystemExit("目录里没有图片：%s" % args.frames)
-            pick = [files[len(files) // 2]] if args.n == 1 else files if len(files) <= args.n else \
-                [files[round(i * (len(files) - 1) / (args.n - 1))] for i in range(args.n)]
-            times = []
-            frames = [(None, os.path.join(args.frames, f)) for f in pick]
-            dur, w, h, fps = 0.0, 0, 0, 0.0
+        if os.path.isfile(args.frames):
+            files = [os.path.basename(args.frames)]
+            frames_dir = os.path.dirname(os.path.abspath(args.frames)) or "."
             source = args.frames
-        if not frames:
-            detail = ("；ffmpeg 最后一条错误：" + errs[-1][:300]) if errs else ""
-            raise SystemExit("一帧都没取到：检查视频是否可解码，或改用 --frames%s" % detail)
+        elif os.path.isdir(args.frames):
+            frames_dir = args.frames
+            files = sorted(f for f in os.listdir(frames_dir)
+                           if f.lower().endswith((".png", ".jpg", ".jpeg", ".bmp", ".webp")))
+            source = args.frames
+        else:
+            raise SystemExit("找不到截图文件或目录：%s" % args.frames)
+        if not files:
+            raise SystemExit("目录里没有图片：%s" % args.frames)
+        pick = [files[len(files) // 2]] if args.n == 1 else files if len(files) <= args.n else \
+            [files[round(i * (len(files) - 1) / (args.n - 1))] for i in range(args.n)]
+        frames = [os.path.join(frames_dir, f) for f in pick]
 
         candidate_count = len(frames)
         try:
-            frames, selected, duplicates = prepare_frames(frames, args.crop, args.dedupe, work, args.video)
+            frames, selected, duplicates = prepare_frames(frames, args.crop, args.dedupe, work)
         except (ValueError, OSError) as exc:
             ap.error(str(exc))
-        times = [t for t, _ in frames if t is not None]
         w, h = selected[0]['sample_size']
-        selection = {'crop': args.crop, 'requested_times': args.times, 'candidate_count': candidate_count,
-                     'dedupe_threshold': args.dedupe, 'kept': selected, 'duplicates': duplicates, 'errors': errs}
+        selection = {'crop': args.crop, 'candidate_count': candidate_count,
+                     'dedupe_threshold': args.dedupe, 'kept': selected, 'duplicates': duplicates}
         selection_note = ('裁剪 ' + ','.join(map(str, args.crop)) if args.crop else '整帧') + \
             '；候选 %d，保留 %d，过滤重复 %d；去重容差 %s' % (candidate_count, len(frames), len(duplicates),
                                                          args.dedupe if args.dedupe is not None else '未启用')
         print(selection_note)
-        for message in errs:
-            print('取帧警告：' + message)
         if args.dry_run:
             ok = thumbs(frames, sheet)
-            print("抽到 %d 帧，拼图：%s" % (len(frames), sheet if ok else "（失败）"))
+            print("采集 %d 张截图，拼图：%s" % (len(frames), sheet if ok else "（失败）"))
             for i, record in enumerate(selected):
-                print('  %s  %s' % (frame_label(record['time_seconds'], i), record['source']))
+                print('  %s  %s' % (frame_label(i), record['source']))
             return 0 if ok else 1
 
         perframe, all_metrics = [], []
         vivid_weight = {}
-        for t, p in frames:
+        for p in frames:
             with Image.open(p) as im:
                 for color, share in vivid_palette(im):
                     vivid_weight[color] = vivid_weight.get(color, 0) + share
-                perframe.append((t, palette_of(im), metrics_of(im)))
-            all_metrics.append(perframe[-1][2])
+                perframe.append((palette_of(im), metrics_of(im)))
+            all_metrics.append(perframe[-1][1])
         agg = {k: round(statistics.fmean(m[k] for m in all_metrics), 3) for k in all_metrics[0]}
 
         # 聚合色板：把各帧色板按面积加权后排序。大面积色往往是底色，强调色面积小但饱和，必须分开看。
         weight = {}
-        visible_frames = sum(bool(pal) for _, pal, _ in perframe) or 1
-        for _, pal, _m in perframe:
+        visible_frames = sum(bool(pal) for pal, _ in perframe) or 1
+        for pal, _m in perframe:
             for hexv, share in pal:
                 weight[hexv] = weight.get(hexv, 0) + share / visible_frames
         ordered = sorted(weight.items(), key=lambda kv: -kv[1])[:16]
@@ -560,8 +435,8 @@ def main(argv=None):
                          "**强调色（饱和度高、面积小）**\n\n| 颜色 | 面积占比 |\n|---|---|\n%s"
                          % (table(dominant), table(accents)))
         per_frame = "\n".join(
-            "- %s：%s" % (frame_label(t, i), " ".join("`%s`" % c for c, _ in pal))
-            for i, (t, pal, _m) in enumerate(perframe))
+            "- %s：%s" % (frame_label(i), " ".join("`%s`" % c for c, _ in pal))
+            for i, (pal, _m) in enumerate(perframe))
 
         staged_sheet = Path(work) / 'frames.png'
         ok = thumbs(frames, staged_sheet)
@@ -576,8 +451,8 @@ def main(argv=None):
                     else previous.get('tags', [t.strip() for t in indexed.get('tags', '').split(',') if t.strip()]))
             md = CARD.format(
                 title=title, slug=slug, tags="、".join(tags) or "（未填）", source=source,
-                dur=("%.1f" % dur), w=w, h=h, fps=("%.2f" % fps if fps else "?"),
-                times="、".join(frame_label(r['time_seconds'], i) + (' ' + Path(r['source']).name if not args.video else '')
+                w=w, h=h,
+                times="、".join(frame_label(i) + ' ' + Path(r['source']).name
                                for i, r in enumerate(selected)), sheet=os.path.basename(sheet), selection_note=selection_note,
                 brightness=agg["brightness"], saturation=agg["saturation"],
                 contrast=agg["contrast"], density=agg["density"], dark_ratio=agg["dark_ratio"],
@@ -585,8 +460,8 @@ def main(argv=None):
             md = updated_card(existing, md)
 
             rec = {**previous, "slug": slug, "title": title, "tags": tags, "source": source,
-                   "seconds": round(dur, 1), "width": w, "height": h,
-                   "frames": times, "selection": selection, "metrics": agg,
+                   "seconds": 0.0, "width": w, "height": h,
+                   "frames": [], "selection": selection, "metrics": agg,
                    "palette": [[c, round(s, 3)] for c, s in agg_pal],
                    "card": os.path.basename(md_path), "sheet": os.path.basename(sheet)}
             rec.setdefault('design', {'uses': [], 'themes': [], 'moods': [], 'summary': '', 'views': []})
@@ -595,7 +470,7 @@ def main(argv=None):
             header = COLS
             rows = [r for r in index_rows if r['slug'] != slug]
             rows.append(dict(zip(header, [
-                slug, title, ",".join(tags), "%.1f" % dur, "%.1f" % agg["brightness"],
+                slug, title, ",".join(tags), "0.0", "%.1f" % agg["brightness"],
                 "%.3f" % agg["saturation"], "%.1f" % agg["contrast"], "%.3f" % agg["density"],
                 "%.3f" % agg["dark_ratio"], " ".join(c for c, _ in agg_pal), os.path.basename(md_path)])))
             buffer = io.StringIO(newline='')
